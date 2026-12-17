@@ -34,6 +34,11 @@
 #define NIGHT_HATCH_COLOR_PRECIP PBL_IF_COLOR_ELSE(GColorBlue, GColorWhite)
 #define NIGHT_BOUNDARY_COLOR PBL_IF_COLOR_ELSE(GColorDarkGray, GColorLightGray)
 #define NIGHT_BOUNDARY_COLOR_PRECIP PBL_IF_COLOR_ELSE(GColorVividCerulean, GColorWhite)
+// Temperatures are stored and plotted in Fahrenheit, so freezing is 32 here
+// regardless of the unit the user sees. config_localize_temp() converts for display only.
+#define TEMP_FREEZING_F 32
+#define TEMP_LINE_COLOR_WARM PBL_IF_COLOR_ELSE(GColorRed, GColorWhite)
+#define TEMP_LINE_COLOR_COLD PBL_IF_COLOR_ELSE(GColorVividCerulean, GColorWhite)
 #define FORECAST_STEP_SECONDS (60 * 60)
 #define DAY_SECONDS (24 * 60 * 60)
 #define MAX_FORECAST_ENTRIES 24
@@ -80,7 +85,6 @@ static GPoint s_points_temp[MAX_FORECAST_ENTRIES];
 static GPoint s_points_precip[MAX_FORECAST_ENTRIES + 2];
 static GPath s_path_precip_area_under;
 static GPath s_path_precip_top;
-static GPath s_path_temp;
 
 static RenderSpec make_render_spec()
 {
@@ -680,13 +684,38 @@ static void forecast_update_proc(Layer *layer, GContext *ctx)
         }
     }
 
-    // Draw the temperature line
-    s_path_temp.num_points = num_entries;
-    s_path_temp.points = s_points_temp;
+    // Draw the temperature line, split so the below-freezing stretches read cold.
+    // Drawn segment by segment rather than as one GPath because a path takes a single
+    // stroke colour; a segment that straddles freezing is cut at the crossing point.
     MEMORY_HEAP_PROBE_SAMPLE("before_temp_path_draw", &redraw_probe);
-    graphics_context_set_stroke_color(ctx, PBL_IF_COLOR_ELSE(GColorRed, GColorWhite));
     graphics_context_set_stroke_width(ctx, 3); // Only odd stroke width values supported
-    gpath_draw_outline_open(ctx, &s_path_temp);
+    for (int i = 0; i < num_entries - 1; ++i)
+    {
+        const GPoint p0 = s_points_temp[i];
+        const GPoint p1 = s_points_temp[i + 1];
+        const bool cold0 = temps[i] < TEMP_FREEZING_F;
+        const bool cold1 = temps[i + 1] < TEMP_FREEZING_F;
+
+        if (cold0 == cold1)
+        {
+            graphics_context_set_stroke_color(ctx, cold0 ? TEMP_LINE_COLOR_COLD : TEMP_LINE_COLOR_WARM);
+            graphics_draw_line(ctx, p0, p1);
+            continue;
+        }
+
+        // The segment crosses freezing. Both endpoints differ here, so the divisor is
+        // never zero. Integer multiply-before-divide keeps the soft-float library out.
+        const int32_t den = (int32_t)temps[i + 1] - (int32_t)temps[i];
+        const int32_t num = (int32_t)TEMP_FREEZING_F - (int32_t)temps[i];
+        const GPoint cross = GPoint(
+            p0.x + (int16_t)(((int32_t)(p1.x - p0.x) * num) / den),
+            p0.y + (int16_t)(((int32_t)(p1.y - p0.y) * num) / den));
+
+        graphics_context_set_stroke_color(ctx, cold0 ? TEMP_LINE_COLOR_COLD : TEMP_LINE_COLOR_WARM);
+        graphics_draw_line(ctx, p0, cross);
+        graphics_context_set_stroke_color(ctx, cold1 ? TEMP_LINE_COLOR_COLD : TEMP_LINE_COLOR_WARM);
+        graphics_draw_line(ctx, cross, p1);
+    }
     MEMORY_HEAP_PROBE_SAMPLE("after_temp_path_draw", &redraw_probe);
 
     // Draw a line for the bottom axis
