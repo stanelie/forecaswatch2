@@ -1,4 +1,8 @@
 {
+  "1.39.0": {
+    "title": "New in v1.39.0!",
+    "body": "The temperature line on the forecast graph now turns blue where the forecast drops below freezing, and stays red above it. On colour watches the line changes colour exactly where it crosses freezing."
+  },
   "1.38.0": {
     "title": "New in v1.38.0!",
     "body": "The current conditions icon now works when Open-Meteo is your weather provider. It previously always showed N/A."
